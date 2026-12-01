@@ -2,6 +2,8 @@
 import os
 import sys
 import json
+import time
+
 from urllib.request import urlopen
 from urllib.error import URLError, HTTPError
 
@@ -15,6 +17,7 @@ from algorithms.two_opt import two_opt
 from algorithms.nearest_insertion import nearest_insertion
 from algorithms.farthest_insertion import farthest_insertion
 from algorithms.distance import calculate_route_distance
+
 
 app = Flask(__name__)
 
@@ -105,14 +108,53 @@ def get_osrm_route(points, route):
 
 
 def get_algorithm_results(matrix):
+    execution_times = {}
+
+    # 1. Nearest Neighbor
+    start = time.perf_counter()
+
     nn_route = nearest_neighbor(matrix, 0)
-    optimized_route = two_opt(nn_route, matrix)
+
+    execution_times["nearest_neighbor"] = (
+        time.perf_counter() - start
+    ) * 1000
+
+    # 2. Nearest Neighbor + 2-opt
+    # Đo cả thời gian tạo tuyến NN và tối ưu 2-opt
+    start = time.perf_counter()
+
+    optimized_route = two_opt(
+        nearest_neighbor(matrix, 0),
+        matrix
+    )
+
+    execution_times["two_opt"] = (
+        time.perf_counter() - start
+    ) * 1000
+
+    # 3. Nearest Insertion
+    start = time.perf_counter()
+
+    ni_route = nearest_insertion(matrix, 0)
+
+    execution_times["nearest_insertion"] = (
+        time.perf_counter() - start
+    ) * 1000
+
+    # 4. Farthest Insertion
+    start = time.perf_counter()
+
+    fi_route = farthest_insertion(matrix, 0)
+
+    execution_times["farthest_insertion"] = (
+        time.perf_counter() - start
+    ) * 1000
 
     routes = {
         "nearest_neighbor": nn_route,
         "two_opt": optimized_route,
-        "nearest_insertion": nearest_insertion(matrix, 0),
-        "farthest_insertion": farthest_insertion(matrix, 0)
+        "nearest_insertion": ni_route,
+        "farthest_insertion": fi_route
     }
 
     results = {}
@@ -122,9 +164,11 @@ def get_algorithm_results(matrix):
 
         results[name] = {
             "route": route,
-            "distance": round(distance, 3)
+            "distance": round(distance, 3),
+            "execution_time": round(execution_times[name], 4)
         }
 
+    # Lấy Nearest Neighbor làm thuật toán cơ sở
     baseline = results["nearest_neighbor"]["distance"]
 
     for name in results:
@@ -241,7 +285,7 @@ def optimize():
             "error": str(error)
         }), 400
 
-    except (URLError, HTTPError, TimeoutError) as error:
+    except (URLError, HTTPError, TimeoutError):
         app.logger.exception("OSRM connection error")
 
         return jsonify({

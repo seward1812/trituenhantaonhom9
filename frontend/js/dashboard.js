@@ -10,47 +10,79 @@ document.addEventListener("DOMContentLoaded", function () {
 
     const algorithmNames = {
         nearest_neighbor: "Nearest Neighbor",
-        two_opt: "2-opt",
+        two_opt: "Nearest Neighbor + 2-opt",
         nearest_insertion: "Nearest Insertion",
         farthest_insertion: "Farthest Insertion"
     };
 
     let routeLine = null;
 
+    // ==========================================
+    // STATUS MESSAGE
+    // ==========================================
+
     function showStatus(message, type = "info") {
         statusMessage.textContent = message;
         statusMessage.dataset.type = type;
     }
 
-    // Hiển thị bảng so sánh thuật toán
+    // ==========================================
+    // DISPLAY ALGORITHM COMPARISON
+    // ==========================================
+
     function displayComparison(comparison) {
         comparisonBody.innerHTML = "";
 
-        if (!comparison) {
+        if (!comparison || Object.keys(comparison).length === 0) {
             comparisonBody.innerHTML =
-                '<tr><td colspan="4">No comparison data available.</td></tr>';
+                '<tr><td colspan="4" class="empty-table">' +
+                'No comparison data available.' +
+                '</td></tr>';
             return;
         }
 
-        Object.entries(comparison).forEach(([algorithm, result]) => {
+        Object.entries(comparison).forEach(function ([algorithm, result]) {
             const row = document.createElement("tr");
 
             const name = algorithmNames[algorithm] || algorithm;
-            const distance = Number(result.distance ?? result.total_distance ?? 0);
-            const improvement = Number(result.improvement ?? 0);
 
-            row.innerHTML = `
-                <td>${name}</td>
-                <td>${distance.toFixed(3)} km</td>
-                <td>${improvement.toFixed(2)}%</td>
-                <td>${result.route ? result.route.length : "-"}</td>
-            `;
+            const distance = Number(result.distance);
+            const executionTime = Number(result.execution_time);
+            const improvement = Number(result.improvement);
+
+            const distanceText = Number.isFinite(distance)
+                ? distance.toFixed(3) + " km"
+                : "--";
+
+            const timeText = Number.isFinite(executionTime)
+                ? executionTime.toFixed(4) + " ms"
+                : "--";
+
+            const improvementText = Number.isFinite(improvement)
+                ? improvement.toFixed(2) + "%"
+                : "--";
+
+            const cells = [
+                name,
+                distanceText,
+                timeText,
+                improvementText
+            ];
+
+            cells.forEach(function (value) {
+                const cell = document.createElement("td");
+                cell.textContent = value;
+                row.appendChild(cell);
+            });
 
             comparisonBody.appendChild(row);
         });
     }
 
-    // Vẽ tuyến đường thực tế do OSRM trả về
+    // ==========================================
+    // DRAW REAL ROAD ROUTE
+    // ==========================================
+
     function drawRoute(routeGeometry) {
         const map = window.routeOptMap;
 
@@ -59,17 +91,16 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         if (!Array.isArray(routeGeometry) || routeGeometry.length < 2) {
-            throw new Error("OSRM không trả về hình dạng tuyến đường hợp lệ.");
+            throw new Error(
+                "OSRM không trả về hình dạng tuyến đường hợp lệ."
+            );
         }
 
-        if (routeLine) {
-            map.removeLayer(routeLine);
-            routeLine = null;
-        }
-
-        // GeoJSON OSRM trả về [longitude, latitude].
-        // Leaflet cần [latitude, longitude].
         const latLngs = routeGeometry.map(function (coordinate) {
+            if (!Array.isArray(coordinate) || coordinate.length < 2) {
+                throw new Error("Tọa độ tuyến đường không hợp lệ.");
+            }
+
             const lng = Number(coordinate[0]);
             const lat = Number(coordinate[1]);
 
@@ -79,6 +110,11 @@ document.addEventListener("DOMContentLoaded", function () {
 
             return [lat, lng];
         });
+
+        if (routeLine) {
+            map.removeLayer(routeLine);
+            routeLine = null;
+        }
 
         routeLine = L.polyline(latLngs, {
             color: "#38bdf8",
@@ -94,20 +130,38 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     }
 
-    // Nút tối ưu lộ trình
+    // ==========================================
+    // OPTIMIZE ROUTE
+    // ==========================================
+
     optimizeButton.addEventListener("click", async function () {
         const markers = window.routeOptMarkers || [];
 
         if (markers.length < 2) {
-            showStatus("Vui lòng thêm ít nhất 2 điểm giao hàng.", "error");
+            showStatus(
+                "Vui lòng thêm ít nhất 2 điểm giao hàng.",
+                "error"
+            );
+            return;
+        }
+
+        if (markers.length > 100) {
+            showStatus(
+                "Số điểm giao hàng tối đa là 100.",
+                "error"
+            );
             return;
         }
 
         optimizeButton.disabled = true;
-        showStatus("Đang tính toán lộ trình đường bộ...", "info");
+
+        showStatus(
+            "Đang tính toán và tối ưu lộ trình...",
+            "info"
+        );
 
         try {
-            // Lấy tọa độ các điểm trên bản đồ
+            // Get delivery coordinates
             const points = markers.map(function (marker) {
                 const position = marker.getLatLng();
 
@@ -119,45 +173,59 @@ document.addEventListener("DOMContentLoaded", function () {
 
             const algorithm = algorithmSelect.value;
 
-            const response = await fetch("http://127.0.0.1:5000/api/optimize", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    points: points,
-                    algorithm: algorithm
-                })
-            });
+            // Send request to Backend
+            const response = await fetch(
+                "http://127.0.0.1:5000/api/optimize",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        points: points,
+                        algorithm: algorithm
+                    })
+                }
+            );
 
             const data = await response.json();
 
             if (!response.ok || !data.success) {
-                throw new Error(data.error || "Không thể tối ưu lộ trình.");
+                throw new Error(
+                    data.error || "Không thể tối ưu lộ trình."
+                );
             }
 
-            // Quan trọng: sử dụng route_geometry, không dùng data.route
-            // để vẽ đường nối thẳng giữa các marker.
+            // Draw actual OSRM road route
             drawRoute(data.route_geometry);
 
-            // Hiển thị tổng khoảng cách
+            // Display total road distance
+            const roadDistance = Number(
+                data.road_distance ?? data.total_distance
+            );
+
+            if (!Number.isFinite(roadDistance)) {
+                throw new Error("Khoảng cách trả về không hợp lệ.");
+            }
+
             totalDistance.innerHTML =
-                Number(data.road_distance ?? data.total_distance).toFixed(3) +
+                roadDistance.toFixed(3) +
                 " <small>km</small>";
 
-            // Hiển thị thời gian dự kiến nếu backend có trả về
+            // Display estimated travel duration
             const duration = document.getElementById("route-duration");
 
             if (duration && data.duration_minutes !== undefined) {
                 duration.textContent =
-                    Number(data.duration_minutes).toFixed(1) + " phút";
+                    Number(data.duration_minutes).toFixed(1) +
+                    " phút";
             }
 
-            // Hiển thị mức cải thiện
+            // Display selected algorithm improvement
             improvementDisplay.textContent =
                 Number(data.improvement).toFixed(2) + "%";
 
-            // Hiển thị thuật toán được chọn
+            // Display comparison of all algorithms
             displayComparison(data.comparison);
 
             const selectedName =
@@ -170,6 +238,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
         } catch (error) {
             console.error("RouteOpt error:", error);
+
             showStatus(error.message, "error");
 
         } finally {
@@ -177,13 +246,19 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     });
 
-    // Nút xóa các điểm giao hàng
+    // ==========================================
+    // CLEAR ROUTE DISPLAY
+    // ==========================================
+
     const clearButton = document.getElementById("clear-markers-btn");
 
     if (clearButton) {
         clearButton.addEventListener("click", function () {
-            if (routeLine && window.routeOptMap) {
-                window.routeOptMap.removeLayer(routeLine);
+            const map = window.routeOptMap;
+
+            if (routeLine && map) {
+                map.removeLayer(routeLine);
+
                 routeLine = null;
                 window.routeOptRouteLine = null;
             }
@@ -192,6 +267,17 @@ document.addEventListener("DOMContentLoaded", function () {
                 '<tr><td colspan="4" class="empty-table">' +
                 'No comparison data available yet.' +
                 '</td></tr>';
+
+            totalDistance.innerHTML =
+                '-- <small>km</small>';
+
+            improvementDisplay.textContent = "--%";
+
+            const duration = document.getElementById("route-duration");
+
+            if (duration) {
+                duration.textContent = "--";
+            }
 
             showStatus("Đã xóa lộ trình.", "info");
         });
